@@ -123,6 +123,47 @@ class MainActivity : Activity(), TerminalSessionClient, TerminalViewClient {
     private lateinit var gameSwitch: Switch
     private val pages = HashMap<Tab, View>()
     private val navItems = HashMap<Tab, LinearLayout>()
+    private lateinit var termCard: View
+    private lateinit var ctrlCKey: View
+    private lateinit var gpioStopBtn: View
+
+    // Class (the step-by-step course, see Course.kt) and the guided tour (Tour.kt)
+    private val progressStore = object : ProgressStore {
+        override fun get(key: String): String? = prefs.getString(key, null)
+        override fun put(key: String, value: String?) { prefs.edit().apply { if (value == null) remove(key) else putString(key, value) }.apply() }
+    }
+    lateinit var course: CourseProgress; private set
+    private lateinit var coach: LinearLayout
+    private lateinit var coachLabel: TextView
+    private lateinit var coachTitle: TextView
+    private lateinit var coachBody: View
+    private lateinit var coachExplain: TextView
+    private lateinit var coachType: TextView
+    private lateinit var coachCode: TextView
+    private lateinit var coachThen: TextView
+    private lateinit var coachStatus: TextView
+    private lateinit var coachTypeBtn: LinearLayout
+    private lateinit var coachCheckBtn: LinearLayout
+    private lateinit var coachGpioBtn: View
+    private var coachUnit: CourseUnit? = null
+    private var coachIndex = 0
+    /** Transcript length when the step was shown: checks only look at what the terminal printed after it. */
+    private var coachStart = 0
+    private var coachCollapsed = false
+    private val coachAutoCheck = Runnable { coachCheck(auto = true) }
+    private lateinit var classList: LinearLayout
+    private lateinit var tourPanel: FrameLayout
+    private lateinit var spotlight: SpotlightView
+    private lateinit var tourCard: LinearLayout
+    private lateinit var tourCount: TextView
+    private lateinit var tourTitle: TextView
+    private lateinit var tourBody: TextView
+    private lateinit var tourBackBtn: View
+    private lateinit var tourNextBtn: LinearLayout
+    private lateinit var tourSkipBtn: TextView
+    private lateinit var tourClassBtn: LinearLayout
+    /** The tour stop on screen, or -1. */
+    var tourIndex = -1; private set
 
     private var session: TerminalSession? = null
     var currentTab = Tab.TERMINAL; private set
@@ -156,12 +197,14 @@ class MainActivity : Activity(), TerminalSessionClient, TerminalViewClient {
         gameMode = prefs.getBoolean("game", false)
         fontSp = prefs.getInt("fontSp", 12)
         sounds = Sounds(this, prefs)
+        course = CourseProgress(progressStore)
         setContentView(buildUi())
         Linux.host = WeakReference(this); Linux.appContext = applicationContext
         Gpio.core.onBrowse = { url -> runOnUiThread { openBrowser(url) } }
         savedInstanceState?.let { st ->
             st.getString("tab")?.let { n -> Tab.values().firstOrNull { it.name == n } }?.let { selectTab(it) }
             st.getBundle("web")?.let { runCatching { web.restoreState(it) } }
+            st.getInt("tour", -1).takeIf { it in Tour.stops.indices }?.let { i -> tourIndex = i; ui.post { showTourStop(i) } }
         }
         val existing = Linux.session
         val pending = Linux.pending
@@ -174,12 +217,14 @@ class MainActivity : Activity(), TerminalSessionClient, TerminalViewClient {
             testMode -> { noSplash(); setStatus(Status.RUNNING) }
             else -> { showSplash(firstRun = !RootfsInstaller(this).isInstalled()); start() }
         }
+        course.current()?.let { (u, i) -> showStep(u, i) }      // the class step that was open
         if (!testMode) Gpio.ensureStarted()
     }
 
     override fun onSaveInstanceState(out: Bundle) {
         super.onSaveInstanceState(out)
         out.putString("tab", currentTab.name)
+        out.putInt("tour", tourIndex)
         out.putBoolean("off", !Linux.isRunning && !Linux.preparing && Linux.stopRequested)
         if (web.url != null) out.putBundle("web", Bundle().also { web.saveState(it) })
     }
@@ -191,12 +236,13 @@ class MainActivity : Activity(), TerminalSessionClient, TerminalViewClient {
         else s?.updateTerminalSessionClient(Linux.detachedClient) // keep Linux running; the next Activity re-attaches
         Gpio.core.onBrowse = null
         splash.stop()
-        ui.removeCallbacks(tickPump); sounds.release()
+        ui.removeCallbacks(tickPump); ui.removeCallbacks(coachAutoCheck); sounds.release()
         super.onDestroy()
     }
 
     private fun reattach(s: TerminalSession) {
         session = s; s.updateTerminalSessionClient(this); term.attachSession(s); applyPalette()
+        coachStart = transcript().length
         setStatus(Status.RUNNING); ready = true
     }
 
@@ -223,11 +269,11 @@ class MainActivity : Activity(), TerminalSessionClient, TerminalViewClient {
     }
 
     /** Wide rounded action button with an icon (Power Off / Restart / Lessons ...). */
-    private fun action(kind: IconDrawable.Kind, label: String, fill: Int, fg: Int, onClick: () -> Unit) = LinearLayout(this).apply {
+    private fun action(kind: IconDrawable.Kind?, label: String, fill: Int, fg: Int, onClick: () -> Unit) = LinearLayout(this).apply {
         gravity = Gravity.CENTER; background = Ui.rounded(fill, px(14).toFloat(), if (fill == Ui.SURFACE2) Ui.OUTLINE else null, px(1))
         setPadding(px(6), 0, px(6), 0); isClickable = true; isFocusable = false
         foreground = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), null, Ui.rounded(Color.WHITE, px(14).toFloat()))
-        addView(icon(kind, fg, 20), lp(px(20), px(20)).apply { marginEnd = px(6) })
+        if (kind != null) addView(icon(kind, fg, 20), lp(px(20), px(20)).apply { marginEnd = px(6) })
         addView(text(label, 14f, fg).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END; tag = "label" }, lp(WRAP, WRAP))
         tap { onClick() }
     }
@@ -262,6 +308,7 @@ class MainActivity : Activity(), TerminalSessionClient, TerminalViewClient {
         outer.addView(root, FrameLayout.LayoutParams(MATCH, MATCH))
         splash = buildSplash(); outer.addView(splash, FrameLayout.LayoutParams(MATCH, MATCH))
         outer.addView(buildAboutOverlay().also { aboutPanel = it }, FrameLayout.LayoutParams(MATCH, MATCH))
+        outer.addView(buildTourOverlay().also { tourPanel = it }, FrameLayout.LayoutParams(MATCH, MATCH))
         root.viewTreeObserver.addOnGlobalLayoutListener {
             val r = Rect(); root.getWindowVisibleDisplayFrame(r)
             val h = root.rootView.height
@@ -331,6 +378,7 @@ class MainActivity : Activity(), TerminalSessionClient, TerminalViewClient {
             Tab.FILES -> showDir(filesDirCur ?: homeDir())
             Tab.TERMINAL -> term.requestFocus()
             Tab.BROWSER -> if (web.url == null) web.loadDataWithBaseURL(null, START_PAGE, "text/html", "utf-8", null)
+            Tab.LESSONS -> refreshClass()
             else -> {}
         }
         if (t != Tab.TERMINAL && t != Tab.BROWSER) hideKeyboard()
@@ -345,6 +393,7 @@ class MainActivity : Activity(), TerminalSessionClient, TerminalViewClient {
         vis(actionRow, !keyboardShown && !gameMode)
         vis(gameControls, gameMode && !keyboardShown && !land)
         vis(subtitle, !keyboardShown && !land)
+        vis(coachBody, !keyboardShown && !coachCollapsed)
     }
 
     // ------------------------------------------------------------------ Terminal tab
@@ -354,9 +403,12 @@ class MainActivity : Activity(), TerminalSessionClient, TerminalViewClient {
         term.setTerminalViewClient(this); term.setTextSize(spToPx(fontSp)); term.setBackgroundColor(Ui.TERM_BG)
         val termFrame = FrameLayout(this)
         termFrame.addView(card(term, Ui.TERM_BG), FrameLayout.LayoutParams(MATCH, MATCH))
+        termCard = termFrame
         errorPanel = buildErrorPanel().apply { visibility = View.GONE }
         termFrame.addView(errorPanel, FrameLayout.LayoutParams(MATCH, MATCH))
         page.addView(termFrame, lp(MATCH, 0, 1f))
+        coach = buildCoach()
+        page.addView(coach, lp(MATCH, WRAP).apply { topMargin = px(10) })
         keysBar = buildKeysBar()
         page.addView(keysBar, lp(MATCH, px(42)).apply { topMargin = px(10) })
         gameControls = buildGameControls()
@@ -402,6 +454,7 @@ class MainActivity : Activity(), TerminalSessionClient, TerminalViewClient {
                 }
             }
             if (k == "CTRL") ctrlKey = v
+            if (k == "^C") ctrlCKey = v
             if (k == "ALT") altKey = v
             // word keys get more room than one-character keys so CTRL/ESC never squeeze; single row stays >= 22dp per key
             row.addView(v, lp(px(if (k.length > 1) 32 else 24), MATCH).apply { marginEnd = if (k == keys.last()) 0 else px(3) })
@@ -669,9 +722,10 @@ class MainActivity : Activity(), TerminalSessionClient, TerminalViewClient {
         gpioRunning = text("LEDs show outputs · hold a square button to press an input", 12f, Ui.TEXT2).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
         col.addView(gpioRunning, lp(WRAP, WRAP).apply { topMargin = px(4) })
         bar.addView(col, lp(0, WRAP, 1f))
-        bar.addView(action(IconDrawable.Kind.STOP, "Stop", Ui.DANGER, Color.WHITE) {
+        gpioStopBtn = action(IconDrawable.Kind.STOP, "Stop", Ui.DANGER, Color.WHITE) {
             session?.write(Keys.CTRL_C); gpioRunning.text = "Sent Ctrl-C (stop)"
-        }.apply { contentDescription = "Stop program (Ctrl-C)" }, lp(px(92), px(42)).apply { marginStart = px(8) })
+        }.apply { contentDescription = "Stop program (Ctrl-C)" }
+        bar.addView(gpioStopBtn, lp(px(92), px(42)).apply { marginStart = px(8) })
         page.addView(bar, lp(MATCH, WRAP))
         val sv = ScrollView(this).apply { addView(HeaderView(this@MainActivity, Gpio.core).apply { onPress = { sounds.click() } }); isFillViewport = true }
         page.addView(card(sv), lp(MATCH, 0, 1f).apply { topMargin = px(10) })
@@ -758,7 +812,8 @@ class MainActivity : Activity(), TerminalSessionClient, TerminalViewClient {
     // ------------------------------------------------------------------ Lessons tab
     private fun buildLessonsPage(): View {
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(12), px(12), px(12), px(12)) }
-        list.addView(text("Missions", 20f, Ui.TEXT, true))
+        buildClassSection(list)
+        list.addView(text("Missions", 20f, Ui.TEXT, true), lp(WRAP, WRAP).apply { topMargin = px(22) })
         list.addView(text("Each one runs a program from ~/examples and opens the GPIO tab so you can watch the pins. Tap Stop (or ^C) to end it.", 13f, Ui.TEXT2).apply { setLineSpacing(0f, 1.2f) },
             lp(MATCH, WRAP).apply { topMargin = px(6); bottomMargin = px(6) })
         for ((i, l) in Lessons.all.withIndex()) {
@@ -767,7 +822,7 @@ class MainActivity : Activity(), TerminalSessionClient, TerminalViewClient {
             }
             val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
             top.addView(text("${i + 1}", 14f, Color.WHITE, true).apply { gravity = Gravity.CENTER
-                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (i < 4) Ui.ACCENT else Color.rgb(0x2E, 0x9E, 0x4F)) } }, lp(px(28), px(28)))
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (l.isMission) Ui.ACCENT else Color.rgb(0x2E, 0x9E, 0x4F)) } }, lp(px(28), px(28)))
             val tcol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             tcol.addView(text(l.level.uppercase(), 10.5f, Ui.GREEN, true).apply { letterSpacing = 0.08f })
             tcol.addView(text(l.title, 16f, Ui.TEXT, true), lp(WRAP, WRAP).apply { topMargin = px(3) })
@@ -780,6 +835,314 @@ class MainActivity : Activity(), TerminalSessionClient, TerminalViewClient {
             list.addView(c, lp(MATCH, WRAP).apply { topMargin = px(10) })
         }
         return ScrollView(this).apply { addView(list) }
+    }
+
+    // ------------------------------------------------------------------ Class (Lessons tab) + coach card (Terminal tab)
+    private fun buildClassSection(list: LinearLayout) {
+        list.addView(text("Class: ${Course.TITLE}", 20f, Ui.TEXT, true))
+        list.addView(text("Never coded before? Start here. One small step at a time, you'll learn to use the terminal and " +
+            "to write Python, and finish with your own program that drives the GPIO board. Your progress is saved.", 13f, Ui.TEXT2)
+            .apply { setLineSpacing(0f, 1.2f) }, lp(MATCH, WRAP).apply { topMargin = px(6); bottomMargin = px(2) })
+        classList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        list.addView(classList, lp(MATCH, WRAP))
+        val tour = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL; background = Ui.rounded(Ui.SURFACE, px(16).toFloat(), Ui.OUTLINE, px(1)); setPadding(px(16), px(12), px(12), px(12))
+        }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(text("New to the app?", 15f, Ui.TEXT, true))
+        col.addView(text("Take the one-minute tour of the tabs and keys", 12.5f, Ui.TEXT2), lp(WRAP, WRAP).apply { topMargin = px(4) })
+        tour.addView(col, lp(0, WRAP, 1f).apply { marginEnd = px(8) })
+        tour.addView(action(IconDrawable.Kind.PLAY, "Tour", Ui.SURFACE2, Ui.GREEN) { startTour() }.apply { contentDescription = "Take the app tour" }, lp(px(92), px(40)))
+        list.addView(tour, lp(MATCH, WRAP).apply { topMargin = px(10) })
+        refreshClass()
+    }
+
+    /** Rebuilds the unit cards (progress changes while the learner works in the terminal). */
+    private fun refreshClass() {
+        classList.removeAllViews()
+        for ((i, u) in Course.units.withIndex()) {
+            val done = course.doneCount(u); val complete = course.isComplete(u)
+            val c = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; background = Ui.rounded(Ui.SURFACE, px(16).toFloat(), Ui.OUTLINE, px(1)); setPadding(px(16), px(14), px(14), px(14))
+            }
+            val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+            top.addView(text(if (complete) "✓" else "${i + 1}", 14f, Color.WHITE, true).apply { gravity = Gravity.CENTER
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (complete) Color.rgb(0x2E, 0x9E, 0x4F) else Ui.ACCENT) } }, lp(px(28), px(28)))
+            val tcol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            tcol.addView(text("${u.title.substringBefore(" · ").uppercase(Locale.US)} · $done OF ${u.steps.size}", 10.5f, Ui.GREEN, true).apply { letterSpacing = 0.08f; maxLines = 1 })
+            tcol.addView(text(u.title.substringAfter(" · "), 16f, Ui.TEXT, true), lp(WRAP, WRAP).apply { topMargin = px(3) })
+            top.addView(tcol, lp(0, WRAP, 1f).apply { marginStart = px(12); marginEnd = px(8) })
+            val label = when { complete -> "Review"; done > 0 -> "Continue"; else -> "Start" }
+            top.addView(action(IconDrawable.Kind.PLAY, label, if (complete) Ui.SURFACE2 else Color.rgb(0x2E, 0x9E, 0x4F), if (complete) Ui.GREEN else Color.WHITE) {
+                startUnit(u, if (complete) 0 else course.resumeIndex(u))
+            }.apply { contentDescription = "$label ${u.title}" }, lp(px(112), px(40)))
+            c.addView(top)
+            c.addView(text(u.blurb, 13.5f, Ui.TEXT2).apply { setLineSpacing(0f, 1.2f) }, lp(MATCH, WRAP).apply { topMargin = px(10) })
+            val bar = LinearLayout(this).apply { background = Ui.rounded(Ui.SURFACE2, px(3).toFloat()); clipToOutline = true }
+            bar.addView(View(this).apply { background = Ui.rounded(Ui.GREEN, px(3).toFloat()) }, lp(0, MATCH, done.toFloat()))
+            bar.addView(View(this), lp(0, MATCH, (u.steps.size - done).toFloat()))
+            c.addView(bar, lp(MATCH, px(5)).apply { topMargin = px(10) })
+            classList.addView(c, lp(MATCH, WRAP).apply { topMargin = px(10) })
+        }
+    }
+
+    private fun buildCoach(): LinearLayout {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; background = Ui.rounded(Ui.SURFACE, px(16).toFloat(), Ui.ACCENT, px(1))
+            setPadding(px(14), px(8), px(6), px(10)); visibility = View.GONE; isClickable = true
+        }
+        val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; contentDescription = "Show or hide the explanation" }
+        coachLabel = text("", 10.5f, Ui.GREEN, true).apply { letterSpacing = 0.08f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+        coachTitle = text("", 16f, Ui.TEXT, true).apply { maxLines = 2 }
+        titles.addView(coachLabel); titles.addView(coachTitle, lp(WRAP, WRAP).apply { topMargin = px(3) })
+        titles.tap { coachCollapsed = !coachCollapsed; updateChrome() }
+        head.addView(titles, lp(0, WRAP, 1f))
+        coachGpioBtn = iconButton(IconDrawable.Kind.GPIO, Ui.GREEN) { selectTab(Tab.GPIO) }.apply { contentDescription = "Open the GPIO tab" }
+        head.addView(coachGpioBtn, lp(px(40), px(40)))
+        head.addView(iconButton(IconDrawable.Kind.CLOSE, Ui.TEXT2) { closeCoach() }.apply { contentDescription = "Close the class" }, lp(px(40), px(40)))
+        box.addView(head, lp(MATCH, WRAP))
+        coachType = text("", 14f, Ui.GREEN).apply {
+            typeface = Typeface.MONOSPACE; setTextIsSelectable(true); includeFontPadding = true
+            background = Ui.rounded(Ui.TERM_BG, px(10).toFloat(), Ui.OUTLINE, px(1)); setPadding(px(10), px(7), px(10), px(7))
+        }
+        box.addView(coachType, lp(MATCH, WRAP).apply { topMargin = px(6); marginEnd = px(8) })
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, px(8), 0) }
+        coachExplain = text("", 14f, Ui.TEXT).apply { setLineSpacing(0f, 1.25f) }
+        body.addView(coachExplain, lp(MATCH, WRAP).apply { topMargin = px(8) })
+        coachCode = text("", 13f, Ui.TEXT).apply {
+            typeface = Typeface.MONOSPACE; setTextIsSelectable(true); includeFontPadding = true; setLineSpacing(0f, 1.15f)
+            background = Ui.rounded(Ui.TERM_BG, px(10).toFloat(), Ui.OUTLINE, px(1)); setPadding(px(10), px(8), px(10), px(8))
+        }
+        body.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(coachCode) }, lp(MATCH, WRAP).apply { topMargin = px(8) })
+        coachThen = text("", 13f, Ui.TEXT2).apply { setLineSpacing(0f, 1.2f) }
+        body.addView(coachThen, lp(MATCH, WRAP).apply { topMargin = px(8) })
+        coachStatus = text("", 13.5f, Ui.GREEN, true).apply { setLineSpacing(0f, 1.2f) }
+        body.addView(coachStatus, lp(MATCH, WRAP).apply { topMargin = px(8) })
+        coachBody = MaxHeightScrollView(this, (resources.displayMetrics.heightPixels * 0.26f).toInt()).apply { addView(body); isVerticalScrollBarEnabled = true }
+        box.addView(coachBody, lp(MATCH, WRAP))
+        val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, px(8), px(8), 0) }
+        row.addView(iconButton(IconDrawable.Kind.BACK) { coachMove(-1) }.apply { contentDescription = "Previous step" }, lp(px(40), px(40)))
+        coachTypeBtn = action(null, "Type it", Ui.SURFACE2, Ui.TEXT) { coachTypeIt() }.apply { contentDescription = "Type it for me" }
+        row.addView(coachTypeBtn, lp(0, px(40), 1f).apply { marginStart = px(4); marginEnd = px(8) })
+        coachCheckBtn = action(null, "Check", Ui.ACCENT, Color.WHITE) { coachCheck(auto = false) }.apply { contentDescription = "Check this step" }
+        row.addView(coachCheckBtn, lp(0, px(40), 1f).apply { marginEnd = px(4) })
+        row.addView(iconButton(IconDrawable.Kind.FORWARD) { coachMove(1) }.apply { contentDescription = "Skip to the next step" }, lp(px(40), px(40)))
+        box.addView(row, lp(MATCH, WRAP))
+        return box
+    }
+
+    private fun transcript() = runCatching { session?.emulator?.screen?.transcriptText.orEmpty() }.getOrDefault("")
+
+    /** nano draws "GNU nano" in its top line: then "Type it" pastes the step's code instead of the command. */
+    private fun nanoOpen(): Boolean = runCatching {
+        val emu = session?.emulator ?: return false
+        emu.screen.getSelectedText(0, 0, emu.mColumns, 0).contains("GNU nano")
+    }.getOrDefault(false)
+
+    /** Opens the class at [u] (step [index]) on the Terminal tab. */
+    @VisibleForTesting fun startUnit(u: CourseUnit, index: Int = course.resumeIndex(u)) {
+        if (!Course.isOpen(u)) { toast("This unit isn't available yet"); return }
+        // later units save programs in ~/projects; Unit 1 teaches making it with mkdir
+        if (u.id != Course.units.first().id) runCatching { if (homeDir().isDirectory) File(homeDir(), "projects").mkdirs() }
+        coachCollapsed = false
+        showStep(u, index)
+        selectTab(Tab.TERMINAL)
+    }
+
+    private fun showStep(u: CourseUnit, index: Int) {
+        coachUnit = u; coachIndex = index.coerceIn(0, u.steps.lastIndex); course.setCurrent(u, coachIndex)
+        val s = u.steps[coachIndex]
+        coachStart = transcript().length
+        coachLabel.text = "${u.title.substringBefore(" · ").uppercase(Locale.US)} · STEP ${coachIndex + 1} OF ${u.steps.size}"
+        coachTitle.text = s.title
+        coachExplain.text = s.explain
+        coachType.text = when { s.type == null -> ""; s.where == Where.PYTHON -> ">>> ${s.type}"; else -> "$ ${s.type}" }
+        coachType.visibility = if (s.type == null) View.GONE else View.VISIBLE
+        coachType.contentDescription = s.type?.let { "Type: $it" }
+        coachCode.text = s.code.orEmpty()
+        (coachCode.parent as View).visibility = if (s.code == null) View.GONE else View.VISIBLE
+        coachThen.text = s.then
+        coachThen.visibility = if (s.then.isBlank()) View.GONE else View.VISIBLE
+        coachGpioBtn.visibility = if (s.gpio) View.VISIBLE else View.GONE
+        coachBody.scrollTo(0, 0)
+        coach.visibility = View.VISIBLE
+        refreshCoachState()
+        updateChrome()
+    }
+
+    private fun refreshCoachState(message: String? = null) {
+        val u = coachUnit ?: return
+        val s = u.steps[coachIndex]
+        val done = course.isDone(u, s)
+        coachStatus.text = message ?: if (done) "✓ ${s.success}" else ""
+        coachStatus.setTextColor(if (message != null) Ui.AMBER else Ui.GREEN)
+        coachStatus.visibility = if (coachStatus.text.isNullOrBlank()) View.GONE else View.VISIBLE
+        val last = coachIndex == u.steps.lastIndex
+        val label = when { done && last -> "Finish"; done -> "Next step"; !s.check.automatic -> "I did it"; else -> "Check" }
+        (coachCheckBtn.findViewWithTag<TextView>("label")).text = label
+        coachCheckBtn.background = Ui.rounded(if (done) Color.rgb(0x2E, 0x9E, 0x4F) else Ui.ACCENT, px(14).toFloat())
+        coachCheckBtn.contentDescription = if (done) label else "Check this step"
+        coachTypeBtn.visibility = if (s.type == null && s.code == null) View.INVISIBLE else View.VISIBLE
+        refreshTypeButton()
+    }
+
+    private fun refreshTypeButton() {
+        val s = coachUnit?.steps?.getOrNull(coachIndex) ?: return
+        (coachTypeBtn.findViewWithTag<TextView>("label")).text = if (s.code != null && nanoOpen()) "Paste code" else "Type it"
+    }
+
+    /**
+     * Checks the open step. [auto]: called after terminal output - only marks a passing step done, never complains.
+     * A step that is already done moves on to the next one (the button says "Next step").
+     */
+    @VisibleForTesting fun coachCheck(auto: Boolean): Boolean {
+        val u = coachUnit ?: return false
+        val s = u.steps[coachIndex]
+        if (course.isDone(u, s)) { if (!auto) coachAdvance() else refreshTypeButton(); return true }
+        if (!s.check.automatic) {
+            if (auto) { refreshTypeButton(); return false }
+            course.markDone(u, s); refreshCoachState(); return true
+        }
+        val ok = runCatching { s.check.passes(GuestCheckContext(homeDir(), GuestCheckContext.since(transcript(), coachStart))) }.getOrDefault(false)
+        when {
+            ok -> { course.markDone(u, s); refreshCoachState(); coachBody.post { coachBody.scrollTo(0, coachStatus.bottom) } }
+            auto -> refreshTypeButton()
+            else -> { refreshCoachState("Not yet. ${s.hint}".trim()); coachBody.post { coachBody.scrollTo(0, coachStatus.bottom) } }
+        }
+        return ok
+    }
+
+    private fun coachAdvance() {
+        val u = coachUnit ?: return
+        if (coachIndex < u.steps.lastIndex) { showStep(u, coachIndex + 1); return }
+        val next = Course.units.getOrNull(Course.units.indexOf(u) + 1)
+        if (next != null && Course.isOpen(next)) {
+            toast("${u.title.substringBefore(" · ")} complete! On to ${next.title.substringBefore(" · ")}.")
+            startUnit(next, course.resumeIndex(next))
+        } else {
+            closeCoach(); toast("You finished the class. Well done!"); selectTab(Tab.LESSONS)
+        }
+    }
+
+    @VisibleForTesting fun coachMove(d: Int) {
+        val u = coachUnit ?: return
+        val i = coachIndex + d
+        if (i in u.steps.indices) showStep(u, i)
+    }
+
+    @VisibleForTesting fun closeCoach() {
+        coachUnit = null; course.setCurrent(null); coach.visibility = View.GONE
+        ui.removeCallbacks(coachAutoCheck)
+    }
+
+    /** Types the step's command for the learner (they still press Enter), or pastes its code when nano is open. */
+    @VisibleForTesting fun coachTypeIt() {
+        val s = coachUnit?.steps?.getOrNull(coachIndex) ?: return
+        val sess = session
+        if (sess == null || !sess.isRunning) { toast("Linux isn't running - tap Power On"); return }
+        if (s.code != null && nanoOpen()) sess.emulator?.paste(s.code)
+        else if (s.type != null) { if (!nanoOpen()) sess.write("\u0015"); sess.write(s.type); toast("Now press Enter") }
+        showKeyboard()
+    }
+
+    /** Unit tests: "unitId/stepId" of the open step, or "closed". */
+    @VisibleForTesting fun coachState(): String = coachUnit?.let { it.key(it.steps[coachIndex]) } ?: "closed"
+    @VisibleForTesting fun coachStatusText(): String = coachStatus.text.toString()
+
+    // ------------------------------------------------------------------ guided tour
+    private fun buildTourOverlay(): FrameLayout {
+        val f = FrameLayout(this).apply { visibility = View.GONE; isClickable = true; isFocusable = true }
+        spotlight = SpotlightView(this)
+        f.addView(spotlight, FrameLayout.LayoutParams(MATCH, MATCH))
+        tourCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; background = Ui.rounded(Ui.SURFACE, px(18).toFloat(), Ui.OUTLINE, px(1))
+            setPadding(px(18), px(16), px(14), px(12)); elevation = px(6).toFloat(); isClickable = true
+        }
+        tourCount = text("", 11f, Ui.GREEN, true).apply { letterSpacing = 0.08f }
+        tourCard.addView(tourCount)
+        tourTitle = text("", 19f, Ui.TEXT, true)
+        tourCard.addView(tourTitle, lp(MATCH, WRAP).apply { topMargin = px(6) })
+        tourBody = text("", 14.5f, Ui.TEXT2).apply { setLineSpacing(0f, 1.25f) }
+        tourCard.addView(tourBody, lp(MATCH, WRAP).apply { topMargin = px(8) })
+        val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        tourSkipBtn = text("Skip tour", 14f, Ui.TEXT2, true).apply { setPadding(px(4), px(10), px(12), px(10)); tap { endTour() }; contentDescription = "Skip the tour" }
+        row.addView(tourSkipBtn, lp(WRAP, WRAP))
+        row.addView(View(this), lp(0, 1, 1f))
+        tourBackBtn = iconButton(IconDrawable.Kind.BACK) { if (tourIndex > 0) showTourStop(tourIndex - 1) }.apply { contentDescription = "Previous" }
+        row.addView(tourBackBtn, lp(px(42), px(42)).apply { marginEnd = px(6) })
+        tourClassBtn = action(IconDrawable.Kind.LESSONS, "Start the class", Color.rgb(0x2E, 0x9E, 0x4F), Color.WHITE) {
+            endTour(); startUnit(course.suggested() ?: Course.units.first())
+        }.apply { contentDescription = "Start the class" }
+        row.addView(tourClassBtn, lp(WRAP, px(44)).apply { marginEnd = px(8) })
+        tourNextBtn = action(IconDrawable.Kind.FORWARD, "Next", Ui.ACCENT, Color.WHITE) {
+            if (tourIndex < Tour.stops.lastIndex) showTourStop(tourIndex + 1) else endTour()
+        }.apply { contentDescription = "Next" }
+        row.addView(tourNextBtn, lp(px(104), px(44)))
+        tourCard.addView(row, lp(MATCH, WRAP).apply { topMargin = px(12) })
+        f.addView(tourCard, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM).apply { setMargins(px(14), px(14), px(14), px(14)) })
+        // re-aim after every layout pass (tab switches, keyboard, rotation); placeSpotlight() only re-lays out on a real change
+        f.viewTreeObserver.addOnGlobalLayoutListener { if (tourIndex >= 0) placeSpotlight() }
+        return f
+    }
+
+    private fun maybeAutoTour() {
+        if (prefs.getBoolean("tourDone", false) || (testMode && !testAutoTour) || tourIndex >= 0) return
+        ui.post { if (tourIndex < 0 && !prefs.getBoolean("tourDone", false)) startTour() }
+    }
+
+    @VisibleForTesting fun startTour() {
+        aboutPanel.visibility = View.GONE; hideKeyboard()
+        showTourStop(0)
+    }
+
+    @VisibleForTesting fun showTourStop(i: Int) {
+        tourIndex = i.coerceIn(0, Tour.stops.lastIndex)
+        val st = Tour.stops[tourIndex]
+        st.tab?.let { if (currentTab != it) selectTab(it) }
+        val last = tourIndex == Tour.stops.lastIndex
+        tourCount.text = "TOUR · ${tourIndex + 1} OF ${Tour.stops.size}"
+        tourTitle.text = st.title; tourBody.text = st.body
+        (tourNextBtn.findViewWithTag<TextView>("label")).text = if (last) "Done" else "Next"
+        tourNextBtn.contentDescription = if (last) "Done" else "Next"
+        tourBackBtn.visibility = if (tourIndex > 0 && !last) View.VISIBLE else View.GONE
+        tourSkipBtn.visibility = if (last) View.GONE else View.VISIBLE
+        tourClassBtn.visibility = if (last) View.VISIBLE else View.GONE
+        tourPanel.visibility = View.VISIBLE
+        placeSpotlight()
+        tourPanel.post { placeSpotlight() }
+    }
+
+    private fun tourTarget(st: Tour.Stop): View? = when (st.target) {
+        Tour.Target.NONE -> null
+        Tour.Target.TERMINAL -> termCard
+        Tour.Target.KEYS -> keysBar
+        Tour.Target.CTRL_C -> ctrlCKey
+        Tour.Target.ACTIONS -> if (gameMode) gameControls else actionRow
+        Tour.Target.NAV -> st.tab?.let { navItems[it] }
+        Tour.Target.GPIO_STOP -> gpioStopBtn
+    }
+
+    /** Spotlight the stop's target and move the card to the other half of the screen. */
+    private fun placeSpotlight() {
+        val st = Tour.stops.getOrNull(tourIndex) ?: return
+        val v = tourTarget(st)?.takeIf { it.isShown && it.width > 0 }
+        if (v == null) { spotlight.hole = null; setTourCardGravity(Gravity.BOTTOM); return }
+        val a = IntArray(2); val b = IntArray(2); v.getLocationInWindow(a); tourPanel.getLocationInWindow(b)
+        val pad = px(5).toFloat()
+        val r = android.graphics.RectF(a[0] - b[0] - pad, a[1] - b[1] - pad, a[0] - b[0] + v.width + pad, a[1] - b[1] + v.height + pad)
+        spotlight.hole = r
+        setTourCardGravity(if (r.centerY() > tourPanel.height / 2f) Gravity.TOP else Gravity.BOTTOM)
+    }
+
+    private fun setTourCardGravity(g: Int) {
+        val p = tourCard.layoutParams as FrameLayout.LayoutParams
+        if (p.gravity != g) { p.gravity = g; tourCard.layoutParams = p }
+    }
+
+    @VisibleForTesting fun endTour() {
+        tourIndex = -1; tourPanel.visibility = View.GONE; spotlight.hole = null
+        prefs.edit().putBoolean("tourDone", true).apply()
     }
 
     // ------------------------------------------------------------------ Settings tab
@@ -825,6 +1188,9 @@ class MainActivity : Activity(), TerminalSessionClient, TerminalViewClient {
         list.addView(row(IconDrawable.Kind.KEYBOARD, "Font size", "Terminal text size (sp)", font), lp(MATCH, WRAP).apply { topMargin = px(8) })
         list.addView(row(IconDrawable.Kind.RESTART, "Restart Linux", "Starts a fresh shell. Your files are kept.",
             action(IconDrawable.Kind.RESTART, "Restart", Ui.SURFACE2, Ui.GREEN) { selectTab(Tab.TERMINAL); start() }.apply { layoutParams = lp(px(104), px(40)) }), lp(MATCH, WRAP).apply { topMargin = px(8) })
+        list.addView(row(IconDrawable.Kind.LESSONS, "App tour", "A one-minute walk through the tabs, the keys and how to stop a program",
+            action(IconDrawable.Kind.PLAY, "Start", Ui.SURFACE2, Ui.GREEN) { startTour() }.apply { layoutParams = lp(px(96), px(40)); contentDescription = "Start the app tour" }),
+            lp(MATCH, WRAP).apply { topMargin = px(8) })
         list.addView(row(IconDrawable.Kind.LESSONS, "About & licenses", "Version, open-source licenses, source code offer, privacy",
             action(IconDrawable.Kind.FORWARD, "Open", Ui.SURFACE2, Ui.GREEN) { showAbout() }.apply { layoutParams = lp(px(92), px(40)); contentDescription = "Open About and licenses" }),
             lp(MATCH, WRAP).apply { topMargin = px(8) })
@@ -945,7 +1311,7 @@ class MainActivity : Activity(), TerminalSessionClient, TerminalViewClient {
         splash.visibility = View.VISIBLE; splash.alpha = 1f; splash.startIntro()
     }
 
-    private fun noSplash() { splash.stop(); splash.visibility = View.GONE; introDone = true }
+    private fun noSplash() { splash.stop(); splash.visibility = View.GONE; introDone = true; maybeAutoTour() }
 
     private fun maybeHideSplash() { if (introDone && ready) hideSplash() }
 
@@ -953,7 +1319,7 @@ class MainActivity : Activity(), TerminalSessionClient, TerminalViewClient {
         if (splashHiding || splash.visibility != View.VISIBLE) return
         splashHiding = true
         splash.animate().alpha(0f).setDuration(if (splash.reduceMotion) 0 else 300).withEndAction {
-            splash.visibility = View.GONE; splash.stop(); splashHiding = false
+            splash.visibility = View.GONE; splash.stop(); splashHiding = false; maybeAutoTour()
         }.start()
     }
 
@@ -993,7 +1359,7 @@ class MainActivity : Activity(), TerminalSessionClient, TerminalViewClient {
         result.onSuccess { spec ->
             val s = TerminalSession(spec.exe, spec.cwd, spec.argv, spec.env, 2000, this)
             Linux.session = s; Linux.startedAt = SystemClock.uptimeMillis(); Linux.stopRequested = false
-            session = s; term.attachSession(s)
+            session = s; term.attachSession(s); coachStart = 0
             setStatus(Status.RUNNING); hideError()
             if (currentTab == Tab.TERMINAL) term.requestFocus()
             if (!testMode) LinuxService.start(this)
@@ -1017,6 +1383,7 @@ class MainActivity : Activity(), TerminalSessionClient, TerminalViewClient {
     @Deprecated("Activity back handling (targetSdk 28)")
     override fun onBackPressed() {
         when {
+            tourIndex >= 0 -> if (tourIndex > 0) showTourStop(tourIndex - 1) else endTour()
             aboutPanel.visibility == View.VISIBLE -> aboutBack()
             currentTab == Tab.BROWSER && web.canGoBack() -> web.goBack()
             currentTab == Tab.FILES && viewer.visibility == View.VISIBLE -> viewer.visibility = View.GONE
@@ -1027,7 +1394,10 @@ class MainActivity : Activity(), TerminalSessionClient, TerminalViewClient {
     }
 
     // ---- TerminalSessionClient ----
-    override fun onTextChanged(changedSession: TerminalSession) { term.onScreenUpdated(); onTerminalOutput() }
+    override fun onTextChanged(changedSession: TerminalSession) {
+        term.onScreenUpdated(); onTerminalOutput()
+        if (coachUnit != null) { ui.removeCallbacks(coachAutoCheck); ui.postDelayed(coachAutoCheck, 400) }
+    }
     override fun onTitleChanged(changedSession: TerminalSession) {}
     override fun onSessionFinished(finishedSession: TerminalSession) {
         if (finishedSession !== session) return
@@ -1108,6 +1478,8 @@ class MainActivity : Activity(), TerminalSessionClient, TerminalViewClient {
         @VisibleForTesting @JvmStatic var testMode = false
         /** How many times start() was asked to boot Linux while testMode was on. */
         @VisibleForTesting @JvmStatic var testStarts = 0
+        /** Unit tests only: show the first-run tour in testMode too (off by default so other tests see the plain UI). */
+        @VisibleForTesting @JvmStatic var testAutoTour = false
         private val LCD = intArrayOf(Color.rgb(0x1E, 0x3B, 0x1A), Color.rgb(0x3D, 0x6B, 0x2F), Color.rgb(0x5E, 0x84, 0x30), Color.rgb(0xC4, 0xD8, 0x8A))
         private const val DEFAULT_BOOKMARKS = "Local server :8000|http://localhost:8000\nFlask app :5000|http://localhost:5000\n" +
             "gpiozero docs|https://gpiozero.readthedocs.io/\nPython tutorial|https://docs.python.org/3/tutorial/\nDebian packages|https://packages.debian.org/bookworm/"

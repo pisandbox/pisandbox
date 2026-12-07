@@ -79,3 +79,12 @@ class IconDrawable(private val kind: Kind, color: Int) : Drawable() {
         c.restore()
     }
 }
+
+/** A ScrollView that grows with its content up to [maxPx] tall, then scrolls (the class coach card). */
+class MaxHeightScrollView(context: android.content.Context, var maxPx: Int) : android.widget.ScrollView(context) {
+    override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+        val mode = MeasureSpec.getMode(heightSpec)
+        val cap = if (mode == MeasureSpec.UNSPECIFIED) maxPx else minOf(maxPx, MeasureSpec.getSize(heightSpec))
+        super.onMeasure(widthSpec, MeasureSpec.makeMeasureSpec(cap, MeasureSpec.AT_MOST))
+    }
+}

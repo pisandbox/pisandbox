@@ -50,13 +50,13 @@ class InstallerTest {
         assertTrue(inst.isInstalled())
         val msgs = mutableListOf<String>()
         assertTrue("runtime applied after update", inst.applyRuntime { msgs += it })
-        assertEquals("0.5.2", File(root, "etc/pisandbox/version").readText().trim())
+        assertEquals("0.5.3", File(root, "etc/pisandbox/version").readText().trim())
         assertTrue(File(root, "usr/share/pisandbox/examples/.shipped-hashes").length() > 0)
         assertTrue(File(root, "etc/profile.d/pisandbox.sh").readText().contains("Kept your edited"))
         assertTrue(File(root, "usr/lib/python3/dist-packages/RPi/GPIO.py").exists())
         assertEquals("home is never touched by the overlay", "# my edited blink\n", mine.readText())
-        assertTrue(File(root, "etc/pisandbox/runtime-stamp").readText().startsWith("0.5.2 "))
-        assertTrue(msgs.single().contains("0.5.2"))
+        assertTrue(File(root, "etc/pisandbox/runtime-stamp").readText().startsWith("0.5.3 "))
+        assertTrue(msgs.single().contains("0.5.3"))
         assertFalse("second start: nothing to do", inst.applyRuntime {})
     }
 }

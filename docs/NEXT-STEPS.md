@@ -15,7 +15,19 @@
   non-destructive examples refresh, GPL-3.0-or-later + public-repo docs and static site (not published).
   Robolectric flow tests (process death, recreation, large font, split screen, dark mode, low storage, update path).
 
+## Done in v0.5.3
+* First-run app tour (Tour.kt), the step-by-step class "Learn to code" (Course.kt + CourseUnits.kt: terminal basics,
+  Python first words, decisions and loops, functions, a GPIO project), and missions 5-8 (Morse SOS, PWM fade, Simon,
+  binary counter).
+
 ## Still open
+* **On-device check of 0.5.3**: the class's checks read the real terminal (prompt `pi@pisandbox:~ $`, nano's
+  "GNU nano" title line for Paste code) and the tour's spotlight positions; both are covered by JVM tests, not yet
+  on a phone.
+* **More class units** (each is one `unit(...)` value in CourseUnits.kt): files and permissions (`ls -l`, `chmod`,
+  `rm`), pip and venvs, lists and dictionaries, a tiny web page with `python3 -m http.server` + `browse`, and units for
+  the new missions (read and change morse_sos.py / simon.py). A possible Pro tier: `CourseUnit.pro` +
+  `Course.isOpen()`.
 0. **On-device check of 0.5.0** (release APK) on the S25 using docs/TESTERS.md: R8 at runtime, StrictMode log of the
    debug build, real power-off/SIGKILL, WebView navigation, first-run timing. Not possible here (no emulator: the
    host's KVM cannot run nested virtualisation).

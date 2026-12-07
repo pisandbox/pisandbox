@@ -16,8 +16,8 @@ android {
         // under filesDir) as executable, so targeting 28 is what makes PRoot work. Sideloading a
         // targetSdk-28 app is still allowed on Android 15/16 (the floor is 24). See README.
         targetSdk = 28
-        versionCode = 7
-        versionName = "0.5.2"
+        versionCode = 8
+        versionName = "0.5.3"
         ndk { abiFilters += listOf("arm64-v8a") }
         // Where the source code lives (About screen, written source offer). Set in gradle.properties
         // (pisandbox.projectUrl) - change it with scripts/set-repo-owner.sh <owner>; -P overrides it.

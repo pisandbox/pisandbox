@@ -9,7 +9,8 @@ PiSandbox runs a real **Debian 12 "bookworm" arm64** system on your phone's own 
 set up like the Linux on a hobby single-board computer: user `pi` with `sudo`, the `pi@pisandbox:~ $` prompt,
 Python 3.11 with pip/venv, `apt`, and a board identity so tutorials that check "which board am I on?" work.
 Python GPIO code (`gpiozero`, `RPi.GPIO`, the `gpio` command) drives an **on-screen 40-pin header** with coloured
-LEDs and press-and-hold buttons. Five beginner lessons are built in.
+LEDs and press-and-hold buttons. Nine beginner missions, a guided tour and a step-by-step class that teaches the
+terminal and Python from zero are built in.
 
 | Terminal | GPIO: traffic lights | Lessons | Files |
 |---|---|---|---|
@@ -26,7 +27,12 @@ LEDs and press-and-hold buttons. Five beginner lessons are built in.
 * **GPIO tab**: a 40-pin header that shows what your Python program does — outputs light LEDs, inputs are buttons you hold.
   LEDs can have their own colour (`gpio -g color 17 red`, `pisandbox_gpio.led_color(…)`); gpiozero `TrafficLights`
   shows red, amber and green automatically.
-* **Lessons**: blink an LED, read a button, traffic lights, a reaction game, PWM fading. One tap runs them.
+* **Class: Learn to code**: five units of small guided steps, from your first terminal command to Python variables,
+  if, loops and functions, ending with your own program that drives the GPIO board. Each step says exactly what to
+  type and checks that it worked; progress is saved.
+* **Lessons**: blink an LED, read a button, traffic lights, a reaction game, Morse code, a PWM fade, a Simon memory
+  game, a binary counter, and the classic PWM API. One tap runs them.
+* **App tour**: a one-minute guided walk through the tabs and keys on the first start (and from Settings).
 * **Files**: browse your home folder, read text files, run `.py` files.
 * **Sounds**: a soft click on buttons and quiet typing ticks while the terminal prints (Settings: both can be
   switched off, volume slider; silent when the phone is on silent or vibrate).

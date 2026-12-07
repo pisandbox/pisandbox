@@ -49,8 +49,8 @@ class FlowsTest {
     private val sessions = mutableListOf<TerminalSession>()
     private val hostJni = System.getProperty("java.library.path", "").split(File.pathSeparator).any { File(it, "libtermux.so").exists() }
 
-    @Before fun setUp() { MainActivity.testMode = true; MainActivity.testStarts = 0; resetLinux() }
-    @After fun tearDown() { sessions.forEach { it.finishIfRunning() }; resetLinux(); MainActivity.testMode = false }
+    @Before fun setUp() { MainActivity.testMode = true; MainActivity.testStarts = 0; MainActivity.testAutoTour = false; resetLinux() }
+    @After fun tearDown() { sessions.forEach { it.finishIfRunning() }; resetLinux(); MainActivity.testMode = false; MainActivity.testAutoTour = false }
 
     private fun resetLinux() { Linux.session = null; Linux.pending = null; Linux.preparing = false; Linux.stopRequested = false; Linux.host = null }
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
@@ -362,7 +362,7 @@ class FlowsTest {
         byDesc(a, "Open About and licenses").performClick(); idle()
         assertEquals("list", a.aboutState())
         val texts = visible(a).filterIsInstance<TextView>().joinToString("\n") { it.text.toString() }
-        assertTrue("PiSandbox 0.5.2 (build 7)" in texts)
+        assertTrue("PiSandbox 0.5.3 (build 8)" in texts)
         assertTrue(About.TRADEMARK in texts)
         assertEquals("Raspberry Pi is a trademark of Raspberry Pi Ltd. PiSandbox is not affiliated with or endorsed by Raspberry Pi Ltd.", About.TRADEMARK)
         assertTrue("Written offer" in texts && BuildConfig.PROJECT_URL in texts)
@@ -483,5 +483,130 @@ class FlowsTest {
         v.stop()
         v.reduceMotion = true; v.startIntro()
         assertNotNull(v)
+    }
+
+    // ------------------------------------------------------------------ 0.5.3: missions, tour, class
+    @Test fun lessonsListsEveryMissionWithARunButton() {
+        val (_, a) = launch()
+        a.selectTab(MainActivity.Tab.LESSONS); idle()
+        for (l in Lessons.all) byDesc(a, "Run ${l.title}")
+        for (t in listOf("Morse code SOS", "Fade an LED", "Simon memory game", "Binary counter"))
+            assertTrue(t, visible(a).any { it is TextView && it.text.toString() == t })
+    }
+
+    @Test fun firstRunTourShowsOnceAndCanBeSkipped() {
+        MainActivity.testAutoTour = true
+        val (c, a) = launch()
+        assertEquals("tour opens on first start", 0, a.tourIndex)
+        byDesc(a, "Skip the tour").performClick(); idle()
+        assertEquals(-1, a.tourIndex)
+        c.pause().stop().destroy(); idle()
+        val (_, b) = launch()
+        assertEquals("only once", -1, b.tourIndex)
+        // ... but it can be opened again from Settings and from Lessons
+        b.selectTab(MainActivity.Tab.SETTINGS); idle()
+        byDesc(b, "Start the app tour").performClick(); idle()
+        assertEquals(0, b.tourIndex)
+        b.onBackPressed(); idle()                                  // back on the first stop closes it
+        assertEquals(-1, b.tourIndex)
+        b.selectTab(MainActivity.Tab.LESSONS); idle()
+        byDesc(b, "Take the app tour").performClick(); idle()
+        assertEquals(0, b.tourIndex)
+    }
+
+    @Test fun tourWalksThroughTheTabsKeysAndStopping() {
+        val (_, a) = launch()
+        a.startTour(); idle()
+        val seen = mutableListOf<MainActivity.Tab>()
+        for (i in Tour.stops.indices) {
+            assertEquals(i, a.tourIndex)
+            Tour.stops[i].tab?.let { assertEquals("stop $i opens its tab", it, a.currentTab) }
+            seen += a.currentTab
+            assertTrue(visible(a).any { it is TextView && it.text.toString() == Tour.stops[i].title })
+            if (i == 2) { a.onBackPressed(); idle(); assertEquals("back = previous stop", 1, a.tourIndex); byDesc(a, "Next").performClick(); idle() }
+            if (i < Tour.stops.lastIndex) byDesc(a, "Next").performClick() else byDesc(a, "Done").performClick()
+            idle()
+        }
+        assertEquals(-1, a.tourIndex)
+        assertTrue("covers every tab: $seen", seen.toSet() == MainActivity.Tab.values().toSet())
+        val text = Tour.stops.joinToString(" ") { it.body }
+        for (w in listOf("^C", "CTRL", "Run", "Stop")) assertTrue(w, w in text)
+    }
+
+    @Test fun tourEndsWithStartTheClass() {
+        val (_, a) = launch()
+        a.startTour(); idle()
+        repeat(Tour.stops.lastIndex) { byDesc(a, "Next").performClick(); idle() }
+        byDesc(a, "Start the class").performClick(); idle()
+        assertEquals(-1, a.tourIndex)
+        assertEquals(MainActivity.Tab.TERMINAL, a.currentTab)
+        assertEquals("terminal/hello", a.coachState())
+    }
+
+    @Test fun classStartsFromLessonsChecksStepsAndSavesProgress() {
+        val (c, a) = launch()
+        a.selectTab(MainActivity.Tab.LESSONS); idle()
+        byDesc(a, "Start ${CourseUnits.terminal.title}").performClick(); idle()
+        assertEquals(MainActivity.Tab.TERMINAL, a.currentTab)
+        assertEquals("terminal/hello", a.coachState())
+        assertTrue(visible(a).any { it is TextView && it.text.toString() == "$ echo Hello there" })
+        // not done yet: Check explains what to do
+        byDesc(a, "Check this step").performClick(); idle()
+        assertTrue(a.coachStatusText(), a.coachStatusText().startsWith("Not yet."))
+        val s = catSession(a)
+        if (s != null) {
+            a.coachMove(0); idle()                                          // re-show the step: it starts now
+            s.write("Hello there\r")                                        // cat echoes it back: the terminal shows "Hello there"
+            waitFor("auto check") { a.course.isDone(CourseUnits.terminal, CourseUnits.terminal.steps[0]) }
+            assertTrue(a.coachStatusText(), a.coachStatusText().startsWith("✓"))
+            byDesc(a, "Next step").performClick(); idle()
+            assertEquals("terminal/pwd", a.coachState())
+            // "Type it" types the command (without Enter) into the terminal
+            byDesc(a, "Type it for me").performClick(); idle()
+            waitFor("typed") { transcript(s).trimEnd().endsWith("pwd") }
+        } else a.coachMove(1)
+        // a file check: Unit 1's mkdir step
+        val mk = CourseUnits.terminal.steps.indexOfFirst { it.id == "mkdir" }
+        a.coachMove(mk - 1); idle()
+        assertEquals("terminal/mkdir", a.coachState())
+        assertFalse(a.coachCheck(auto = false))
+        File(a.filesDir, "rootfs/home/pi/projects").mkdirs()
+        assertTrue(a.coachCheck(auto = false)); idle()
+        // progress survives a restart, and the class reopens where it was
+        c.pause().stop().destroy(); idle()
+        val (_, b) = launch()
+        assertEquals("terminal/mkdir", b.coachState())
+        assertTrue(b.course.isDone(CourseUnits.terminal, CourseUnits.terminal.steps[mk]))
+        b.selectTab(MainActivity.Tab.LESSONS); idle()
+        byDesc(b, "Continue ${CourseUnits.terminal.title}")
+        b.closeCoach(); idle()
+        assertEquals("closed", b.coachState())
+    }
+
+    @Test fun confirmStepsAndFinishingAUnitMovesToTheNext() {
+        val (_, a) = launch()
+        val u = CourseUnits.terminal
+        u.steps.dropLast(1).forEach { a.course.markDone(u, it) }
+        a.startUnit(u); idle()
+        assertEquals("resumes at the first unfinished step", "terminal/shortcuts", a.coachState())
+        byDesc(a, "Check this step").performClick(); idle()               // "I did it"
+        assertTrue(a.course.isComplete(u))
+        byDesc(a, "Finish").performClick(); idle()
+        assertEquals("python-start/repl", a.coachState())
+        assertTrue("later units get a projects folder", File(a.filesDir, "rootfs/home/pi/projects").isDirectory || !File(a.filesDir, "rootfs/home/pi").isDirectory)
+        a.selectTab(MainActivity.Tab.LESSONS); idle()
+        byDesc(a, "Review ${u.title}")
+        byDesc(a, "Start ${CourseUnits.pythonStart.title}")
+    }
+
+    @Test fun coachFoldsAwayWhileTyping() {
+        val (_, a) = launch()
+        a.startUnit(CourseUnits.pythonStart); idle()
+        val explain = visible(a).first { it is TextView && it.text.toString() == CourseUnits.pythonStart.steps[0].explain }
+        byDesc(a, "Show or hide the explanation").performClick(); idle()
+        assertFalse(explain.isShown)
+        assertTrue("the command stays visible", visible(a).any { it is TextView && it.text.toString() == "$ python3" })
+        byDesc(a, "Show or hide the explanation").performClick(); idle()
+        assertTrue(explain.isShown)
     }
 }
