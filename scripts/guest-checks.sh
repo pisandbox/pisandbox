@@ -79,9 +79,10 @@ while time.monotonic() - t0 < 30 and seen.count(1) < 2:
 p.terminate(); p.wait()
 assert seen.count(1) >= 2, seen
 PY
-timeout 150 python3 - <<'PY' && ok "all examples stop cleanly on ^C: 'Stopped.', no traceback, exit 0, GPIO freed" || bad "examples ^C"
+timeout 250 python3 - <<'PY' && ok "all examples stop cleanly on ^C: 'Stopped.', no traceback, exit 0, GPIO freed" || bad "examples ^C"
 import subprocess, signal, time, pisandbox_gpio as pg
-for ex in ["blink.py", "button.py", "traffic_lights.py", "reaction_game.py", "rpigpio_blink.py"]:
+for ex in ["blink.py", "button.py", "traffic_lights.py", "reaction_game.py", "rpigpio_blink.py",
+           "morse_sos.py", "led_fade.py", "simon.py", "binary_counter.py"]:
     p = subprocess.Popen(["python3", "-u", "/usr/share/pisandbox/examples/" + ex],
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     first = p.stdout.readline()          # start message printed before any GPIO wait
@@ -90,7 +91,8 @@ for ex in ["blink.py", "button.py", "traffic_lights.py", "reaction_game.py", "rp
     out = first + p.communicate(timeout=20)[0]
     assert p.returncode == 0 and "Stopped." in out and "Traceback" not in out, (ex, p.returncode, out)
     st = pg.state()
-    assert all(st[b]["mode"] == "unused" for b in (2, 17, 22, 27)), (ex, {b: st[b] for b in (2, 17, 22, 27)})
+    pins = (2, 5, 6, 13, 17, 19, 22, 26, 27)
+    assert all(st[b]["mode"] == "unused" for b in pins), (ex, {b: st[b] for b in pins})
 PY
 t "pisandbox-fetch" sh -c 'pisandbox-fetch | grep -q "Raspberry Pi 4 Model B"'
 t "gpio readall" sh -c 'gpio readall | grep -q "GPIO.17"'

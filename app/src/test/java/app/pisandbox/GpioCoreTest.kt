@@ -311,5 +311,177 @@ class GpioCoreTest {
             assertEquals(GpioCore.Mode.UNUSED, core.snapshot()[17].mode)
         } finally { p.destroy(); ss.close() }
     }
-}
 
+    // ---- 0.5.3: new missions (Morse, PWM fade, Simon, binary counter) and the class's GPIO programs ----
+
+    @Test fun morseStopsCleanlyOnCtrlC() = assertStopsCleanly("morse_sos.py", listOf(17)) { c, o ->
+        c.snapshot()[17].mode == GpioCore.Mode.OUT && o.toString().contains("press B or ^C to stop") }
+
+    @Test fun ledFadeStopsCleanlyOnCtrlC() = assertStopsCleanly("led_fade.py", listOf(17)) { c, _ ->
+        c.snapshot()[17].mode == GpioCore.Mode.PWM && c.snapshot()[17].duty > 20 }
+
+    @Test fun simonStopsCleanlyOnCtrlC() = assertStopsCleanly("simon.py", listOf(17, 27, 22, 5, 6, 13, 19, 26)) { c, o ->
+        c.snapshot()[26].mode == GpioCore.Mode.IN && o.toString().contains("Round 1") }
+
+    @Test fun binaryCounterStopsCleanlyOnCtrlC() = assertStopsCleanly("binary_counter.py", listOf(17, 27, 22, 5, 2)) { c, o ->
+        c.snapshot()[2].mode == GpioCore.Mode.IN && o.toString().contains(" 1 = 0001") }
+
+    /** Records every change of [pins] as (ms since start, levels). */
+    private fun recorder(core: GpioCore, pins: List<Int>): MutableList<Pair<Long, List<Int>>> {
+        val log = java.util.Collections.synchronizedList(mutableListOf<Pair<Long, List<Int>>>())
+        val t0 = System.nanoTime()
+        core.onChange = {
+            val now = pins.map { core.snapshot()[it].level }
+            synchronized(log) { if (log.isEmpty() || log.last().second != now) log += (System.nanoTime() - t0) / 1_000_000 to now }
+        }
+        return log
+    }
+
+    /** S-O-S: three short flashes, three long ones, three short ones on GPIO17. */
+    @Test fun morseFlashesSos() {
+        val core = GpioCore(); val log = recorder(core, listOf(17))
+        val (p, ss) = startGuestPython(core, example("morse_sos.py"))
+        val out = Out(p)
+        try {
+            waitFor("9 flashes", 20_000) { synchronized(log) { log.zipWithNext().count { it.first.second == listOf(1) } } >= 9 }
+            val flashes = synchronized(log) {
+                log.zipWithNext().filter { it.first.second == listOf(1) }.map { it.second.first - it.first.first }.take(9)
+            }
+            val kinds = flashes.map { if (it > 400) '-' else '.' }.joinToString("")
+            assertEquals("flash lengths (ms): $flashes\n$out", "...---...", kinds)
+            assertTrue(out.toString(), out.toString().contains("S  ...") && out.toString().contains("O  ---"))
+        } finally { p.destroy(); ss.close() }
+    }
+
+    @Test fun morseSpellsYourOwnMessage() {
+        val core = GpioCore()
+        val (p, ss) = startGuestPython(core, example("morse_sos.py"), "hi")
+        val out = Out(p)
+        try { waitFor("H and I") { out.toString().contains("I  ..") }
+            assertTrue(out.toString(), out.toString().contains("Flashing 'HI'") && out.toString().contains("H  ...."))
+        } finally { p.destroy(); ss.close() }
+    }
+
+    /** PWM: the duty cycle takes in-between values, going up and coming back down. */
+    @Test fun ledFadeReallyFades() {
+        val core = GpioCore()
+        val (p, ss) = startGuestPython(core, example("led_fade.py"))
+        val duties = mutableListOf<Double>()
+        try {
+            val end = System.currentTimeMillis() + 6_000
+            while (System.currentTimeMillis() < end) {
+                val pin = core.snapshot()[17]
+                if (pin.mode == GpioCore.Mode.PWM && (duties.isEmpty() || duties.last() != pin.duty)) duties += pin.duty
+                if (duties.any { it >= 95 } && duties.indexOfFirst { it >= 95 }.let { i -> duties.drop(i).any { it <= 30 } }) break
+                Thread.sleep(5)
+            }
+            assertTrue("in-between brightness: $duties", duties.count { it > 5 && it < 95 } >= 8)
+            val top = duties.indexOfFirst { it >= 95 }
+            assertTrue("reaches full brightness: $duties", top > 0)
+            assertTrue("fades back down: $duties", duties.drop(top).any { it <= 30 })
+        } finally { p.destroy(); ss.close() }
+    }
+
+    /** Binary counter: GPIO17/27/22/5 show 0000, 0001, 0010, 0011 ... in order. */
+    @Test fun binaryCounterCountsInBinary() {
+        val core = GpioCore(); val log = recorder(core, listOf(17, 27, 22, 5))
+        val (p, ss) = startGuestPython(core, example("binary_counter.py"))
+        val out = Out(p)
+        try {
+            waitFor("button set up") { core.snapshot()[2].mode == GpioCore.Mode.IN }
+            core.handle(null, "press 2 1")                          // hold GPIO2: count faster
+            waitFor("count to 5", 15_000) { out.toString().contains(" 5 = 0101") }
+            // LEDBoard sets its LEDs one after the other, so count only states that stayed for a while (0.25 s per number)
+            val steady = synchronized(log) { (log + (Long.MAX_VALUE to emptyList())).zipWithNext().filter { it.second.first - it.first.first > 100 }.map { it.first.second.joinToString("") } }
+            val seq = steady.filter { it in setOf("0001", "0010", "0011", "0100", "0101") }.distinct()
+            assertEquals("steady states: $steady", listOf("0001", "0010", "0011", "0100", "0101"), seq)
+        } finally { core.handle(null, "press 2 0"); p.destroy(); ss.close() }
+    }
+
+    /** Simon: watch the flashes, repeat them on the buttons -> "Well done!"; a wrong button -> "Game over". */
+    @Test fun simonPlaysRounds() {
+        val core = GpioCore()
+        val leds = listOf(17, 27, 22, 5); val buttons = listOf(6, 13, 19, 26)
+        val flashes = java.util.Collections.synchronizedList(mutableListOf<Int>())
+        var lit = setOf<Int>()
+        val events = java.util.Collections.synchronizedList(mutableListOf<String>())
+        core.onChange = {
+            synchronized(flashes) {
+                val now = leds.filter { core.snapshot()[it].level == 1 }.toSet()
+                (now - lit).forEach { flashes += leds.indexOf(it) }; lit = now
+                events += now.toString()
+            }
+        }
+        val (p, ss) = startGuestPython(core, example("simon.py"))
+        val out = Out(p)
+        fun press(i: Int) { core.handle(null, "press ${buttons[i]} 1"); Thread.sleep(120); core.handle(null, "press ${buttons[i]} 0"); Thread.sleep(250) }
+        try {
+            for (round in 1..2) {
+                waitFor("round $round: your turn", 15_000) { out.count("Your turn!") == round }
+                val pattern = synchronized(flashes) { flashes.toList().also { flashes.clear() } }
+                assertEquals("round $round shows $round flashes\n$out\n$events", round, pattern.size)
+                pattern.forEach { press(it) }
+                waitFor("well done $round\n$out\npattern $pattern\n$events", 5_000) { out.count("Well done!") == round }
+                synchronized(flashes) { flashes.clear() }
+            }
+            waitFor("round 3", 15_000) { out.count("Your turn!") == 3 }
+            val pattern = synchronized(flashes) { flashes.toList() }
+            press((pattern.first() + 1) % 4)                         // wrong button
+            waitFor("game over\n$out", 5_000) { out.toString().contains("Game over! You remembered 2 in a row.") }
+            assertFalse(out.toString(), out.toString().contains("Traceback"))
+            assertEquals(listOf("ok red", "ok amber", "ok green", "ok blue"), listOf(17, 27, 22, 5).map { core.handle(null, "color $it") })
+        } finally { p.destroy(); ss.close() }
+    }
+
+    // The class (CourseUnits.gpioProject): the programs the learner types really drive the board, and the steps' checks pass.
+    private fun courseStep(unit: CourseUnit, id: String) = unit.steps.first { it.id == id }
+    private fun courseFile(code: String): File = File.createTempFile("course", ".py").apply { writeText(code + "\n"); deleteOnExit() }
+    private class NoFiles(override val output: String) : CheckContext { override fun file(guestPath: String) = File("/nonexistent") }
+
+    @Test fun classLedProgramFlashesGpio17() {
+        val u = CourseUnits.gpioProject
+        val f = courseFile(courseStep(u, "led-file").code!!)
+        val core = GpioCore(); val log = recorder(core, listOf(17))
+        val (p, ss) = startGuestPython(core, f.path)
+        val out = Out(p)
+        try {
+            assertTrue("did not finish\n$out", p.waitFor(20, TimeUnit.SECONDS)); out.reader.join(2_000)
+            assertEquals(out.toString(), 0, p.exitValue())
+            assertEquals("5 flashes", 5, synchronized(log) { log.count { it.second == listOf(1) } })
+            val step = courseStep(u, "led-run")
+            assertTrue(step.check.passes(NoFiles("pi@pisandbox:~ $ ${step.type}\n$out\npi@pisandbox:~ $")))
+        } finally { p.destroy(); ss.close() }
+    }
+
+    @Test fun classLampProgramReactsToTheButtonAndSaysByeOnCtrlC() {
+        val u = CourseUnits.gpioProject
+        val f = courseFile(courseStep(u, "lamp-file").code!!)
+        val core = GpioCore()
+        val (p, ss) = startGuestPython(core, f.path)
+        val out = Out(p)
+        try {
+            waitFor("button ready") { core.snapshot()[2].mode == GpioCore.Mode.IN && out.toString().contains("Hold the GPIO2 button") }
+            core.handle(null, "press 2 1")
+            waitFor("lamp on") { core.snapshot()[17].level == 1 && out.toString().contains("Lamp on!") }
+            core.handle(null, "press 2 0")
+            waitFor("lamp off") { core.snapshot()[17].level == 0 && out.toString().contains("Lamp off.") }
+            ctrlC(p)
+            assertTrue(p.waitFor(10, TimeUnit.SECONDS)); out.reader.join(2_000)
+            assertTrue(out.toString(), out.toString().contains("Bye!") && !out.toString().contains("Traceback"))
+            assertTrue(courseStep(u, "lamp-run").check.passes(NoFiles("pi@pisandbox:~ $ python3 ~/projects/my_lamp.py\n$out\npi@pisandbox:~ $")))
+        } finally { p.destroy(); ss.close() }
+    }
+
+    /** Unit 1's "Stop a program" step: blink.py + ^C prints "Stopped.", which is what the step checks for. */
+    @Test fun classCtrlCStepPassesWithBlink() {
+        val step = courseStep(CourseUnits.terminal, "ctrl-c")
+        val core = GpioCore()
+        val (p, ss) = startGuestPython(core, example("blink.py"))
+        val out = Out(p)
+        try {
+            waitFor("blinking") { core.snapshot()[17].mode == GpioCore.Mode.OUT }
+            ctrlC(p); assertTrue(p.waitFor(10, TimeUnit.SECONDS)); out.reader.join(2_000)
+            assertTrue(step.check.passes(NoFiles("pi@pisandbox:~ $ ${step.type}\n$out\npi@pisandbox:~ $")))
+        } finally { p.destroy(); ss.close() }
+    }
+}

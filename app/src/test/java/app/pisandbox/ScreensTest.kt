@@ -60,7 +60,7 @@ class ScreensTest {
         val g = "\\033[1;32m"; val b = "\\033[1;34m"; val r = "\\033[0m"
         val prompt = "${g}pi@pisandbox${r}:${b}~${r}\$ "
         // Sample transcript (text a real session prints), replayed through the real terminal emulator.
-        val script = "printf '\\nPiSandbox 0.5.2 - Debian GNU/Linux 12 (bookworm) (arm64) in a PRoot sandbox on Android\\n" +
+        val script = "printf '\\nPiSandbox 0.5.3 - Debian GNU/Linux 12 (bookworm) (arm64) in a PRoot sandbox on Android\\n" +
             "User \"pi\" has passwordless sudo.  Try:  sudo apt update   python3   pisandbox-fetch\\n" +
             "GPIO: open the Lessons or GPIO tab, or:  python3 ~/examples/blink.py   (stop: ^C key, or B in Game mode)\\n" +
             "Web:  browse <url>   e.g.  python3 -m http.server 8000 &  then  browse 8000\\n\\n" +
@@ -210,5 +210,37 @@ class ScreensTest {
         for (t in MainActivity.Tab.values()) { a.selectTab(t); idle(); assertNoClipping(a, "360dp ${t.label}") }
         a.selectTab(MainActivity.Tab.TERMINAL); idle(); println("360dp keys fit without scrolling: " + keysFitWithoutScrolling(a))
         a.setGameMode(true); idle(); assertNoClipping(a, "360dp game")
+    }
+
+    /** 0.5.3: the class (Lessons tab + coach card on the Terminal tab) and the first-run tour, at S25 size. */
+    @Test @Config(qualifiers = "w412dp-h819dp-port-420dpi")
+    fun classAndTourAtS25Size() {
+        val a = launch()
+        seedHome(a)
+        attachSampleSession(a)
+        a.selectTab(MainActivity.Tab.LESSONS); idle(); assertNoClipping(a, "lessons-class"); save(a, "lessons-class")
+        a.startUnit(CourseUnits.terminal, 0); idle(); assertNoClipping(a, "class-coach"); save(a, "class-coach")
+        a.coachCheck(auto = false); idle(); assertNoClipping(a, "class-coach-hint"); save(a, "class-coach-hint")
+        a.startUnit(CourseUnits.pythonLogic, 0); idle(); assertNoClipping(a, "class-coach-code"); save(a, "class-coach-code")
+        a.closeCoach(); idle()
+        for ((i, name) in listOf(0 to "tour-welcome", 2 to "tour-keys", 6 to "tour-gpio", Tour.stops.lastIndex to "tour-done")) {
+            a.showTourStop(i); idle(); a.window.decorView.requestLayout(); idle()
+            assertNoClipping(a, name); save(a, name)
+        }
+        a.endTour(); idle()
+    }
+
+    /** The class and the tour on a small phone: no clipped or wrapped labels. */
+    @Test @Config(qualifiers = "w360dp-h640dp-port-xhdpi")
+    fun classAndTourSmallPhone() {
+        val a = launch()
+        a.selectTab(MainActivity.Tab.LESSONS); idle(); assertNoClipping(a, "360dp class")
+        for (u in Course.units) for (i in u.steps.indices) {
+            a.startUnit(u, i); idle(); assertNoClipping(a, "360dp ${u.key(u.steps[i])}")
+        }
+        a.course.markDone(CourseUnits.gpioProject, CourseUnits.gpioProject.steps.last()); a.startUnit(CourseUnits.gpioProject, CourseUnits.gpioProject.steps.lastIndex); idle()
+        assertNoClipping(a, "360dp finish")
+        a.closeCoach()
+        for (i in Tour.stops.indices) { a.showTourStop(i); idle(); assertNoClipping(a, "360dp tour $i") }
     }
 }
