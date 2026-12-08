@@ -47,7 +47,8 @@ CERT=$("$BT/apksigner" verify --print-certs "$OUT" | sed -n 's/.*certificate SHA
 [[ "$CERT" == "$EXPECTED_CERT" ]] || { echo "unexpected signing certificate $CERT" >&2; exit 1; }
 BADGE=$("$BT/aapt" dump badging "$OUT" | head -1)
 grep -q "name='app.pisandbox' versionCode='$VC' versionName='$VER'" <<<"$BADGE" || { echo "badging mismatch: $BADGE" >&2; exit 1; }
-unzip -p "$OUT" 'classes*.dex' | grep -a -q "$URL" || { echo "APK does not contain $URL" >&2; exit 1; }
+# (grep -c reads all of the input: with pipefail, grep -q can exit early and make unzip fail with SIGPIPE)
+[[ "$(unzip -p "$OUT" 'classes*.dex' | grep -a -c "$URL")" -gt 0 ]] || { echo "APK does not contain $URL" >&2; exit 1; }
 [[ "$(unzip -p "$OUT" "assets/rootfs/$RFS_NAME" | sha256sum | cut -d' ' -f1)" == "$GIT_SHA" ]] || { echo "APK rootfs mismatch" >&2; exit 1; }
 
 echo "== kit $KIT"
