@@ -103,7 +103,7 @@ specified (matches the large installed base and most tutorials); moving to trixi
 ## Pinned artifacts (`scripts/assets.lock`)
 
 Debian bookworm arm64 rootfs (debuerreotype, commit-pinned raw GitHub URL, sha256 = OCI layer
-digest `9e2782a4…`); Termux proot 5.1.107.101 / libtalloc 2.5.0 / libandroid-shmem 0.7;
+digest `9e2782a4…`); PRoot 5.1.107.101 (Termux build, pinned as a release asset) / libtalloc 2.5.0 / libandroid-shmem 0.7;
 host-only: termux/proot v5.1.107.101 source, Debian qemu-user 10.0.13, talloc, make; Alpine
 3.24.3 minirootfs + netboot for the old QEMU experiment. Gradle deps: Termux terminal libs
 v0.118.3, commons-compress 1.27.1, org.tukaani:xz 1.10, androidx.annotation 1.9.1 (appcompat was removed in 0.5.0).

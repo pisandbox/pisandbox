@@ -7,18 +7,27 @@
 # github.com/debuerreotype/docker-debian-artifacts branch dist-arm64v8; the SHA-256 equals the
 # OCI layer digest in that commit's bookworm/oci/blobs/image-manifest.json.
 debian-rootfs https://raw.githubusercontent.com/debuerreotype/docker-debian-artifacts/e36653f9967231373aeba7cff2102fd004ac4f4a/bookworm/oci/blobs/rootfs.tar.gz 9e2782a4701b518d11b63dd3dedcfe1338e448f72cbf5353e854f2501ffd5e62
-# Termux packages (Android/bionic aarch64 builds) - packages.termux.dev, checksums from the repo Packages index
-termux-proot          https://packages.termux.dev/apt/termux-main/pool/main/p/proot/proot_5.1.107.101_aarch64.deb a28355e9be257e1f87f4e9294b3118470d4fd7a5442fed8b278f4443c83407d7
+# Termux packages (Android/bionic aarch64 builds) - packages.termux.dev, checksums from the repo Packages index.
+# (PRoot itself: see pisandbox-proot below.)
+# PRoot 5.1.107.101 (Termux aarch64 build; source = host-proot-src below, same version). Termux removed
+# proot_5.1.107.101_aarch64.deb from packages.termux.dev and its mirrors (only 5.1.107.104 is served now, and that
+# has not been tested on a phone), so the three PRoot binaries are pinned as a release asset instead. They are
+# byte-identical to the ones in the published 0.5.2 APK (libproot.so already patched by patchelf as in
+# fetch-assets.sh: soname libtalloc.so, no RUNPATH). The Termux deb pin that no longer downloads was:
+#   termux-proot https://packages.termux.dev/apt/termux-main/pool/main/p/proot/proot_5.1.107.101_aarch64.deb a28355e9be257e1f87f4e9294b3118470d4fd7a5442fed8b278f4443c83407d7
+# Current upstream, for a future bump (needs a device test first):
+#   proot_5.1.107.104_aarch64.deb sha256 deecd14c8f2e05f2235d9edddc211ba288033091e10dbc06c0619a5af6f064db
+pisandbox-proot       https://github.com/pisandbox/pisandbox/releases/download/v0.5.3/pisandbox-0.5.3-proot-aarch64.tar.gz 90a33e723a318bbaa4b21b8bd2ddef0868ba26b1d570eda86e02eca3bc02a1a3
 termux-libtalloc      https://packages.termux.dev/apt/termux-main/pool/main/libt/libtalloc/libtalloc_2.5.0_aarch64.deb 556591f43bb773ad8777e1a29522640866a55f95dab71914418b94a8c58ad5a7
 termux-libandroid-shmem https://packages.termux.dev/apt/termux-main/pool/main/liba/libandroid-shmem/libandroid-shmem_0.7_aarch64.deb 0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6
 # Python packages vendored into the runtime overlay (pure-Python wheels, PyPI-published sha256).
 # gpiozero 2.0.1 = the version Pi OS bookworm ships; BSD-3-Clause, like colorzero.
 py-gpiozero  https://files.pythonhosted.org/packages/02/eb/6518a1b00488d48995034226846653c382d676cf5f04be62b3c3fae2c6a1/gpiozero-2.0.1-py3-none-any.whl 8f621de357171d574c0b7ea0e358cb66e560818a47b0eeedf41ce1cdbd20c70b
 py-colorzero https://files.pythonhosted.org/packages/7e/a6/ddd0f130e44a7593ac6c55aa93f6e256d2270fd88e9d1b64ab7f22ab8fde/colorzero-2.0-py2.py3-none-any.whl 0e60d743a6b8071498a56465f7719c96a5e92928f858bab1be2a0d606c9aa0f8
-# Prebuilt PiSandbox rootfs (output of scripts/build-rootfs.sh, byte-identical to the one inside the 0.5.2 APKs),
+# Prebuilt PiSandbox rootfs (output of scripts/build-rootfs.sh, byte-identical to the one inside the 0.5.2 and 0.5.3 APKs),
 # attached to the GitHub release so source builds need not rebuild it (build-rootfs.sh installs packages from the
 # live Debian mirror, so a fresh build differs). Used by fetch-assets.sh with PISANDBOX_ROOTFS=prebuilt|auto.
-pisandbox-rootfs https://github.com/pisandbox/pisandbox/releases/download/v0.5.2/pisandbox-0.5.2-rootfs-bookworm-arm64.tar.xz f2f8d6e5f71791e1f8de0fb346eeba15883da80fb3a468a5d9889ab75527b731
+pisandbox-rootfs https://github.com/pisandbox/pisandbox/releases/download/v0.5.3/pisandbox-0.5.3-rootfs-bookworm-arm64.tar.xz f2f8d6e5f71791e1f8de0fb346eeba15883da80fb3a468a5d9889ab75527b731
 #
 # --- Build-host tools (x86_64; used to customise the arm64 rootfs and to test it on the PC) ---
 # Same PRoot source as the Termux build above (termux-packages recipe SHA-256), compiled for the host.
