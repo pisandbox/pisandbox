@@ -1,4 +1,4 @@
-# Installing PiSandbox 0.5.2
+# Installing PiSandbox 0.5.3
 
 Requirements: Android 8.0 or newer, 64-bit ARM (almost every phone since 2017; tested target Galaxy S25),
 **about 600 MB free storage** for the first start.
@@ -6,10 +6,10 @@ Requirements: Android 8.0 or newer, 64-bit ARM (almost every phone since 2017; t
 ## Which file?
 | File | For |
 |---|---|
-| `pisandbox-0.5.2-release.apk` | everyone (signed with the release key) |
-| `pisandbox-0.5.2-debug.apk` | developers; same features, debug key, StrictMode logging |
+| `pisandbox-0.5.3-release.apk` | everyone (signed with the release key) |
+| `pisandbox-0.5.3-debug.apk` | developers; same features, debug key, StrictMode logging |
 
-Check the download: `sha256sum -c pisandbox-0.5.2-release.apk.sha256`.
+Check the download: `sha256sum -c pisandbox-0.5.3-release.apk.sha256`.
 
 ## Coming from a 0.2 / 0.3 / 0.4 test build? Uninstall it once first
 Earlier test builds were **debug-signed**. Android only installs an update that is signed with the same key, so the
@@ -26,7 +26,7 @@ existing package", or `INSTALL_FAILED_UPDATE_INCOMPATIBLE` from adb.
 Downloads: the **Releases** page of https://github.com/pisandbox/pisandbox (each release lists the APK, its `.sha256` and
 the signing certificate). Release APKs are signed with the certificate SHA-256
 `D2:3F:D5:39:31:A1:63:38:0A:D9:90:77:77:39:6D:17:C4:E1:E7:48:C1:0C:E3:A4:26:CE:27:E3:3D:F5:8B:C8`
-(check with `apksigner verify --print-certs pisandbox-0.5.2-release.apk`).
+(check with `apksigner verify --print-certs pisandbox-0.5.3-release.apk`).
 
 ## Install
 1. Download the APK on the phone (or copy it over) and open it from the browser's downloads or a file manager.
@@ -38,7 +38,7 @@ the signing certificate). Release APKs are signed with the certificate SHA-256
 2. Samsung: if nothing happens, Settings → Security and privacy → **Auto Blocker** → off while installing.
 3. If Play Protect warns ("built for an older version of Android"/"unknown app"), choose **More details → Install
    anyway**. PiSandbox targets Android 9 APIs on purpose: newer targets forbid running the Linux programs it unpacks.
-4. From a computer: `adb install pisandbox-0.5.2-release.apk`.
+4. From a computer: `adb install pisandbox-0.5.3-release.apk`.
 
 ## First start
 The sand animation shows **"Setting up Linux… N%"** while Debian is unpacked (20–60 s, no download). Later starts

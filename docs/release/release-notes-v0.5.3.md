@@ -60,6 +60,9 @@ Signing certificate SHA-256: `@CERT_SHA256@`
 * `pisandbox-@VERSION@-rootfs-bookworm-arm64.tar.xz`: the Debian rootfs inside the APK, byte for byte. Source
   builds download it with `PISANDBOX_ROOTFS=prebuilt scripts/fetch-assets.sh`, so they don't need to rebuild it.
 * `pisandbox-@VERSION@-source.tar.gz`: the complete source of this release (`git archive`, tree `@TREE@`).
+* `pisandbox-@VERSION@-proot-aarch64.tar.gz`: the PRoot 5.1.107.101 binaries (Termux aarch64 build, the same ones as
+  in 0.5.2) that source builds stage into the APK. Termux no longer serves the old `.deb`, so they are pinned here
+  (`pisandbox-proot` in `scripts/assets.lock`). The corresponding source is the pinned `host-proot-src` tarball.
 * `SHA256SUMS`
 
 ## Licence and source
